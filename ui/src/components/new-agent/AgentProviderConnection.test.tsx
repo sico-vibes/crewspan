@@ -337,7 +337,12 @@ describe("AgentProviderConnection reuse", () => {
     }
     click("Connect");
     await vi.waitFor(() => expect(onComplete).toHaveBeenCalledWith({ connectionId: "local-account", grantId: "local-grant", method: "subscription" }));
-    expect(managedApi.connectLocal).toHaveBeenCalledWith("c1", { ...intent, localSessionId: "local-attempt" });
+    // Local-trusted Claude adopts the machine login, so it connects without an
+    // isolated sign-in session. Codex still binds the prepared local attempt.
+    expect(managedApi.connectLocal).toHaveBeenCalledWith(
+      "c1",
+      adapterType === "claude_local" ? { ...intent, connectionId: undefined } : { ...intent, localSessionId: "local-attempt" },
+    );
     expect(mocks.loginPanel).not.toHaveBeenCalled();
   });
   it("leaves a completed local account saved when its host is cancelled", async () => {
