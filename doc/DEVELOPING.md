@@ -20,20 +20,17 @@ Current implementation status:
 
 ## Dependency Lockfile Policy
 
-GitHub Actions owns `pnpm-lock.yaml`.
+This fork commits `pnpm-lock.yaml`.
 
-- Do not commit `pnpm-lock.yaml` in pull requests.
-- Pull request CI validates dependency resolution when manifests change.
-- Pushes to `master` regenerate `pnpm-lock.yaml` with `pnpm install --lockfile-only --no-frozen-lockfile`, commit it back if needed, and then run verification with `--frozen-lockfile`.
+- Pull requests that change dependency manifests must update `pnpm-lock.yaml`.
+- Pull request CI installs with `--frozen-lockfile`, then resolves inline if the committed lockfile is stale for the merge tree.
+- The upstream refresh bot targets `master` and does not run on this fork's `main` branch.
 
 ## Trusted PR Workflow
 
-The PR caller uses `paperclipai/paperclip/.github/workflows/pr-trusted.yml@master`.
-The AWS runner group `paperclip-public-pr` must allow
-`paperclipai/paperclip/.github/workflows/pr-trusted.yml@refs/heads/master`.
-New workflow versions merged into master then receive runner access without a
-separate SHA allowlist update. Dependabot leaves this first-party reference on
-master.
+The PR caller uses this repository's `.github/workflows/pr-trusted.yml`.
+Jobs run on GitHub-hosted runners (`ubuntu-latest`). The upstream AWS runner
+group and `paperclipai/paperclip` reusable workflow are not used here.
 
 Keep the `.github/**` rule in `.github/CODEOWNERS` and the active master ruleset's
 code-owner review requirement enabled. This covers the caller, the trusted
