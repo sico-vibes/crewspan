@@ -1,17 +1,21 @@
 import { readLocalAiCredentialFile } from "./local-ai-credential-file.js";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { readClaudeToken, readIsolatedClaudeKeychainToken, fetchClaudeQuota } from "@paperclipai/adapter-claude-local/server";
+import { readClaudeToken, readIsolatedClaudeKeychainToken } from "@paperclipai/adapter-claude-local/server";
 import { readCodexAuthInfo, fetchCodexQuota } from "@paperclipai/adapter-codex-local/server";
 import { parseGrokAuthPayload, hasUsableGrokAuthValue } from "@paperclipai/adapter-grok-local/server";
 import type { AiProvider } from "@paperclipai/shared";
 import { unprocessable } from "../errors.js";
 
-/** Read an owned login home, or an explicitly authorized local-operator import. */
+/** Read and verify a connection-specific login home. */
 export async function readVerifiedLocalAiCredential(provider: AiProvider, loginHome?: string): Promise<string> {
-  if (provider === "openrouter" || provider === "opencode-go") throw unprocessable("This provider requires an API key.");
-  if ((provider === "openai" || provider === "xai") && !loginHome)
-    throw unprocessable("Start a separate local sign-in for this connection before connecting.");
+  if (provider === "openrouter") throw unprocessable("OpenRouter requires an API key.");
+  if (provider === "opencode-go") throw unprocessable("OpenCode Go requires an API key.");
+  // Anthropic may read the login already present on the operator's machine;
+  // every other provider needs a connection-specific login home.
+  if (provider !== "anthropic" && !loginHome) throw unprocessable(provider === "xai"
+    ? "Start local sign-in for this connection before connecting."
+    : "Start browser sign-in for this connection before connecting.");
   try {
     if (provider === "anthropic") {
       // Never change process.env or fall back to the server account when an
@@ -31,10 +35,15 @@ export async function readVerifiedLocalAiCredential(provider: AiProvider, loginH
         // never consults the unsuffixed operator item.
         if (!token) token = await readIsolatedClaudeKeychainToken(loginHome);
       } else {
+        // The local operator authorized this machine's own Claude CLI. Read that
+        // login directly instead of forcing a fresh server-side browser sign-in.
         token = await readClaudeToken({ allowKeychain: true });
       }
       if (!token) throw new Error("Missing login");
-      await fetchClaudeQuota(token);
+      // Claude's setup-token OAuth flow requests user:inference. The usage API
+      // requires user:profile and returns 403 for that valid token, so it cannot
+      // serve as a sign-in check. This isolated credential is written only after
+      // the provider CLI completes the code exchange successfully.
       return token;
     }
     if (provider === "openai") {
@@ -57,6 +66,8 @@ export async function readVerifiedLocalAiCredential(provider: AiProvider, loginH
     // Provider/CLI errors may contain credential material; never return them.
     throw unprocessable(provider === "anthropic" && !loginHome
       ? "Could not verify the local subscription. Run claude auth login in a terminal on the machine running Paperclip, then try Connect again."
-      : "Could not verify the local subscription. Run the sign-in command shown for this connection, finish signing in, then try Connect again.");
+      : provider === "xai"
+        ? "Could not verify the local subscription. Run the sign-in command shown for this connection, finish signing in, then try Connect again."
+        : "Could not verify the local subscription. Finish browser sign-in for this connection, then try Connect again.");
   }
 }
