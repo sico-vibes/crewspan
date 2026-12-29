@@ -1,7 +1,9 @@
 name: commitperclip PR Review
 
 on:
-  pull_request_target:
+  # This fork skips the review job. pull_request_target failed at startup here,
+  # so use the ordinary pull_request event and keep the job skipped.
+  pull_request:
     types: [opened, synchronize, reopened]
 
 # Always runs from base branch context — never executes PR code.
