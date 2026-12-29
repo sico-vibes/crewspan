@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -32,22 +32,32 @@ async function withOwnedChildren(root, action) {
   }
 }
 
+async function writeSleeper(file, seconds) {
+  // Copying /bin/sleep is not portable: some images ship a multi-call binary
+  // that exits immediately when argv[0] is not "sleep".
+  await writeFile(file, `#!/bin/sh\nexec sleep ${seconds}\n`);
+  await chmod(file, 0o755);
+}
+
 test("atomically publishes while the previous executable is running", { skip: process.platform === "win32", timeout: 15_000 }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), "runnerd-stage-test-"));
   const destination = path.join(root, "paperclip-runnerd");
+  const sleeper = path.join(root, "sleeper");
+  await writeSleeper(sleeper, 30);
   await withOwnedChildren(root, async start => {
-    await stageRunnerBinary("/bin/sleep", destination);
+    await stageRunnerBinary(sleeper, destination);
     const previous = await stat(destination);
-    const old = start(destination, ["30"]);
+    const old = start(destination, []);
     await old.spawned;
-    await stageRunnerBinary("/bin/sleep", destination);
+    await writeSleeper(sleeper, 0);
+    await stageRunnerBinary(sleeper, destination);
     const published = await stat(destination);
     assert.notEqual(published.ino, previous.ino);
     assert.equal(published.mode & 0o777, 0o755);
     assert.equal(old.child.exitCode, null);
     assert.equal(old.child.signalCode, null);
-    assert.deepEqual(await readdir(root), ["paperclip-runnerd"]);
-    const next = start(destination, ["0"]);
+    assert.deepEqual((await readdir(root)).sort(), ["paperclip-runnerd", "sleeper"]);
+    const next = start(destination, []);
     await next.spawned; await next.closed;
     assert.equal(next.child.exitCode, 0);
   });
