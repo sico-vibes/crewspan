@@ -8,8 +8,10 @@ on:
 # pull_request_target gives access to secrets for untrusted fork PRs.
 
 permissions:
-  pull-requests: write
-  checks: write
+  # This fork skips the review job. Requesting write scopes on
+  # pull_request_target made the workflow fail at startup here.
+  pull-requests: read
+  checks: read
   contents: read
 
 jobs:
