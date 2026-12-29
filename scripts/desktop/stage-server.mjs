@@ -161,15 +161,47 @@ function dependencyNames(pkg) {
   return [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.optionalDependencies ?? {})];
 }
 
-async function workspaceClosure(serverPackage, packageMap) {
+function workspacePackageName(specifier) {
+  const parts = specifier.split('/');
+  return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : specifier;
+}
+
+function workspaceImportsInDir(dir) {
+  const found = new Set();
+  if (!fsSync.existsSync(dir)) return found;
+  const scan = (current) => {
+    for (const entry of fsSync.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) scan(full);
+      else if (entry.isFile() && /\.(?:js|mjs|cjs)$/.test(entry.name)) {
+        const content = fsSync.readFileSync(full, 'utf8');
+        for (const match of content.matchAll(/(?:from\s*|import\s*\(?\s*|require\s*\(\s*)['"](@paperclipai\/[^'"]+)['"]/g)) {
+          found.add(workspacePackageName(match[1]));
+        }
+      }
+    }
+  };
+  scan(dir);
+  return found;
+}
+
+async function workspaceClosure(serverPackage, packageMap, repo) {
   const names = new Set();
-  const pending = dependencyNames(serverPackage);
+  // The desktop server vendors runner modules that import workspace packages
+  // declared as devDependencies. Seed the closure from those compiled imports
+  // as well as runtime dependencies so no-tsx staging can resolve them.
+  const pending = [
+    ...dependencyNames(serverPackage),
+    ...workspaceImportsInDir(path.join(repo, 'server', 'dist')),
+  ];
   while (pending.length) {
     const name = pending.pop();
     if (!packageMap.has(name) || names.has(name)) continue;
     validateWorkspaceName(name);
     names.add(name);
-    pending.push(...dependencyNames(packageMap.get(name).pkg));
+    const entry = packageMap.get(name);
+    pending.push(...dependencyNames(entry.pkg));
+    pending.push(...workspaceImportsInDir(path.join(entry.dir, 'dist')));
   }
   return [...names].sort(compareStrings);
 }
@@ -430,7 +462,7 @@ export async function stageServer(options = {}) {
     throw new Error(`Missing UI output: expected ${serverUi} or ${uiDist}`);
   }
   const packageMap = await discoverWorkspacePackages(repo);
-  const closure = await workspaceClosure(serverPackage, packageMap);
+  const closure = await workspaceClosure(serverPackage, packageMap, repo);
 
   const safety = await ensureSafeOut(options.out, {
     repo,

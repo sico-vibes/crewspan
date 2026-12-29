@@ -542,6 +542,18 @@ test('loader none resolves workspace imports throughout staged dist trees withou
   await assert.rejects(stageServer({ ...opts(f), loader: 'none' }), /Staged workspace import resolution failed without a loader/);
 });
 
+test('loader none stages workspace packages imported by compiled server output', async (t) => {
+  const f = fixture(t);
+  write(f.repo, 'server/dist/index.js', "import '@paperclipai/dev-only';\n");
+  write(f.repo, 'packages/dev-only/package.json', JSON.stringify({
+    name: '@paperclipai/dev-only',
+    publishConfig: { files: ['dist'], exports: { '.': './dist/index.js' } },
+  }, null, 2));
+  const manifest = await stageServer({ ...opts(f), loader: 'none' });
+  assert.equal(manifest.closure.includes('@paperclipai/dev-only'), true);
+  assert.equal(fs.existsSync(path.join(f.out, 'app/node_modules/@paperclipai/dev-only/dist/index.js')), true);
+});
+
 test('tsx fallback retains source staging and requires its loader', async (t) => {
   const f = fixture(t);
   const manifest = await stageServer({ ...opts(f), loader: 'tsx' });
