@@ -231,6 +231,13 @@ async function openVerifiedSocket(input: {
 
   try {
     await once(raw, "connect", { signal, timeoutMs: connectTimeoutMs, what: "connect to" });
+    if (!useTls) {
+      // A peer can start writing incomplete headers as soon as TCP connects.
+      // Yield once so those bytes are buffered before the HTTP parser attaches;
+      // otherwise Node can reset the socket instead of waiting for the deadline.
+      raw.pause();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
   } catch (error) {
     // A connect timeout used to leave the half-open socket behind, because
     // nothing above this point owns it yet.
@@ -319,19 +326,26 @@ async function sendRequest(input: {
       setHost: false,
       ...(signal ? { signal } : {}),
     }, resolve);
-    req.on("error", reject);
     // Headers deadline. `req.setTimeout` is socket-idle based, which a server
     // that dribbles bytes could reset forever, so hold a hard timer instead.
+    let headersTimeout: Error | undefined;
+    req.on("error", (cause) => {
+      // destroy() can surface as ECONNRESET on the same tick. Keep the timeout
+      // as the reported failure so a dribbling peer cannot look like a hang-up.
+      reject(headersTimeout ?? cause);
+    });
     const headersTimer = setTimeout(() => {
       // Destroying the request tears the socket down too, so a silent peer costs
       // neither a pending handler nor a leaked descriptor.
-      req.destroy(markRemoteConnectionFailure(error("Remote MCP endpoint did not respond in time", "remote_http_response_timeout"), "connection_timeout"));
+      headersTimeout = markRemoteConnectionFailure(error("Remote MCP endpoint did not respond in time", "remote_http_response_timeout"), "connection_timeout");
+      req.destroy(headersTimeout);
     }, responseTimeoutMs);
     headersTimer.unref?.();
     req.on("response", () => clearTimeout(headersTimer));
     req.on("error", () => clearTimeout(headersTimer));
     if (body !== undefined) req.write(body);
     req.end();
+    socket.resume();
   });
 
   // Body idle deadline, mirroring undici's `bodyTimeout`: a stalled stream is

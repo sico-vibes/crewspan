@@ -1621,7 +1621,7 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       await expect(login.check(companyId, owner, { ...intent, agentIds: [] }, id)).resolves.toEqual({ status: "ready" });
     } finally { reader.mockRestore(); await db.delete(adapterAuthSessions).where(eq(adapterAuthSessions.id, id)); }
   });
-  it("requires an owned browser sign-in attempt for local subscriptions", async () => {
+  it("adopts the host Claude login locally and still requires an owned attempt for Codex", async () => {
     const reader = vi.spyOn(localCredentials, "readVerifiedLocalAiCredential").mockResolvedValue("fixture-local-token");
     const app = express();
     app.use(express.json());
@@ -1639,11 +1639,12 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       expect((await request(app).post(`${url}/check`).send(payload)).status).toBe(403);
       expect(reader).not.toHaveBeenCalled();
       const checked = await request(app).post(`${url}/check`).set("x-local", "yes").send(payload);
-      expect(checked.status).toBe(422);
+      expect(checked.status).toBe(200);
+      expect(checked.body).toEqual({ status: "ready" });
       expect((await service.list(companyId, "alice")).some(c => c.name === payload.name)).toBe(false);
       const connected = await request(app).post(url).set("x-local", "yes").send(payload);
-      expect(connected.status).toBe(422);
-      expect(reader).not.toHaveBeenCalled();
+      expect(connected.status).toBe(201);
+      expect(reader).toHaveBeenCalled();
       const codex = { ...payload, provider: "openai", name: "Isolated terminal login" };
       const attempts = `${url}/attempts`;
       expect((await request(app).post(attempts).send(codex)).status).toBe(403); // This member cannot authorize agentId.
